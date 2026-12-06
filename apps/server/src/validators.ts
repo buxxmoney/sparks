@@ -329,6 +329,14 @@ export const reportGetPdfInput = z.object({
   reconId: z.string().uuid(),
 });
 
+// A billing report PDF for one billing period of a site, priced against its
+// assigned tariff. `asOf` selects the period exactly as on the dashboard's cost
+// card (any instant inside it); omitted means the current period.
+export const reportBillingReportInput = z.object({
+  siteId: z.string().uuid(),
+  asOf: z.coerce.date().optional(),
+});
+
 /* ─────────────── Invoices ─────────────── */
 export const invoicesCreateUploadInput = z.object({
   siteId: z.string().uuid(),
@@ -715,6 +723,7 @@ export type ReconciliationListVersionsInput = z.infer<typeof reconciliationListV
 export type ReconciliationFinalizeInput = z.infer<typeof reconciliationFinalizeInput>;
 export type ReconciliationGeneratePdfInput = z.infer<typeof reconciliationGeneratePdfInput>;
 export type ReportGetPdfInput = z.infer<typeof reportGetPdfInput>;
+export type ReportBillingReportInput = z.infer<typeof reportBillingReportInput>;
 export type InvoicesUploadAndParseInput = z.infer<typeof invoicesUploadAndParseInput>;
 export type InvoicesSetPeriodInput = z.infer<typeof invoicesSetPeriodInput>;
 

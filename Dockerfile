@@ -1,15 +1,12 @@
 # Sparks API server (apps/server) — container image for Railway/Render/Fly.
 #
-# Based on the official Playwright image PINNED to the installed Playwright version
-# (1.61.1) so the sealed-PDF renderer (reports.ts → chromium) finds a matching,
-# preinstalled Chromium + all its system libraries. Also installs poppler-utils so
-# invoice parsing can use the fast pdftotext path (it falls back to Chromium-vision
-# without it). tsx runs the TypeScript entrypoint directly — no build step.
-#
-# If the exact tag ever 404s, try the "-jammy" suffix, or bump to the current
-# Playwright version (keep it equal to the `playwright` version in
-# apps/server/package.json's lockfile).
-FROM mcr.microsoft.com/playwright:v1.61.1-noble
+# Plain Node base image. PDFs (bill-check and billing reports) are rendered with
+# pdfmake in pure JavaScript, so no browser is needed — this used to be the ~2 GB
+# Playwright image only so Chromium could print two documents. Also installs
+# poppler-utils so invoice parsing can use the fast pdftotext path (it falls back
+# to sending the PDF to Claude vision without it). tsx runs the TypeScript
+# entrypoint directly — no build step.
+FROM node:22-bookworm-slim
 
 # pdftotext for the fast invoice text-extraction path.
 RUN apt-get update \

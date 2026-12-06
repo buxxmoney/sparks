@@ -144,6 +144,8 @@ export const appRouter = {
   },
   report: {
     getPdf: proc(V.reportGetPdfInput, R.reportGetPdf),
+    // Billing report PDF for a billing period, from Sparks-measured consumption.
+    billingReport: proc(V.reportBillingReportInput, R.reportBillingReport),
   },
   alerts: {
     list: procNoInput(R.alertsList),

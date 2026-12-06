@@ -94,7 +94,7 @@ export default function LoginPage() {
         >
           <Image
             src={sparksLogo}
-            alt="Sparks — Energy Reconciliation"
+            alt="Sparks — Utility Intelligence"
             priority
             style={{ height: 56, width: "auto", maxWidth: "100%" }}
           />

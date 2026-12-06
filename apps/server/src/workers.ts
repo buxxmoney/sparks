@@ -17,7 +17,7 @@ import { parseInvoiceWithClaude, persistParsedInvoice } from "./invoices";
 import { METER_DEGRADED_WITHIN_MINUTES } from "./meter-cadence";
 import { PreconditionError } from "./middleware";
 import { dispatchOperatorMeterDown } from "./notifications";
-import { hashBuffer, renderHtmlToPdf, renderReportHtml } from "./reports";
+import { hashBuffer, renderReportPdf } from "./reports";
 import { putObject } from "./storage";
 
 /** Tolerance for snapping an interval boundary to its on-the-boundary sample — meters timestamp
@@ -545,8 +545,8 @@ export async function generateReportPdf(
     }
   }
 
-  // Render report HTML
-  const html = renderReportHtml({
+  // Render the report straight to PDF (pdfmake — no browser involved).
+  const pdfBuffer = await renderReportPdf({
     reconciliation: recon,
     site,
     meter,
@@ -554,9 +554,6 @@ export async function generateReportPdf(
     landlordTariffName,
     ceilingTariffName,
   });
-
-  // Convert HTML to PDF
-  const pdfBuffer = await renderHtmlToPdf(html);
   const pdfHash = hashBuffer(pdfBuffer);
 
   // Determine version and storage key

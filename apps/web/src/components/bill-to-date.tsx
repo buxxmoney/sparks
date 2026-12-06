@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Receipt } from "lucide-react";
+import { FileDown, Receipt } from "lucide-react";
 import { Stack } from "@astryxdesign/core/Stack";
 import { Card } from "@astryxdesign/core/Card";
 import { Text } from "@astryxdesign/core/Text";
@@ -148,6 +148,8 @@ export function BillToDate({
   // Null means "the current one" — the server's own default — so the card renders
   // its first figure without waiting on the period list to arrive.
   const [selectedAsOf, setSelectedAsOf] = useState<string | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   const { data: periodData } = useRPC(() => client.readings.billPeriods({ siteId }), [siteId]);
   const periods = periodData?.periods ?? [];
@@ -188,6 +190,29 @@ export function BillToDate({
         : null,
     );
   }, [data, switching, onPeriod]);
+
+  // Generates the billing report PDF for the period on show and opens it in a new
+  // tab. The tab is opened BEFORE the request, while the click still counts as a
+  // user gesture: a window.open after an await is treated as a popup and blocked
+  // (Safari especially), and rendering the PDF takes a moment.
+  const generateReport = async () => {
+    const tab = window.open("", "_blank");
+    setReportBusy(true);
+    setReportError(null);
+    try {
+      const report = await client.report.billingReport({
+        siteId,
+        ...(selectedAsOf ? { asOf: new Date(selectedAsOf) } : {}),
+      });
+      if (tab) tab.location.href = report.url;
+      else window.location.href = report.url;
+    } catch (err) {
+      tab?.close();
+      setReportError(err instanceof Error ? err.message : "The billing report could not be generated.");
+    } finally {
+      setReportBusy(false);
+    }
+  };
 
   if (loading && !data) return <Skeleton height={150} />;
   if (!data) return null;
@@ -353,16 +378,34 @@ export function BillToDate({
             {/* The card summarises; the dialog itemises. Every rate, quantity and
                 source sits one click away, so no figure here is unaccountable. */}
             <Stack direction="horizontal" justify="between" align="center" gap={3} wrap="wrap">
-              <Button
-                variant="secondary"
-                size="sm"
-                label="View full breakdown"
-                onClick={() => setBreakdownOpen(true)}
-              />
+              <Stack direction="horizontal" gap={2} wrap="wrap">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  label="View full breakdown"
+                  onClick={() => setBreakdownOpen(true)}
+                />
+                {/* A PDF of the period on show: the same lines as the breakdown,
+                    on the Sparks letterhead, with an appendix citing each rate. */}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  label="Generate a billing report"
+                  icon={<FileDown size={14} />}
+                  isLoading={reportBusy}
+                  isDisabled={reportBusy || switching}
+                  onClick={generateReport}
+                />
+              </Stack>
               <Text type="supporting" size="sm">
                 Every charge, rate and source itemised
               </Text>
             </Stack>
+            {reportError ? (
+              <span role="alert" style={{ color: "var(--color-text-error, #c53030)" }}>
+                <Text size="sm">{reportError}</Text>
+              </span>
+            ) : null}
 
             <BillBreakdownDialog
               isOpen={breakdownOpen}

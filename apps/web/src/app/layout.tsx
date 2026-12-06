@@ -6,7 +6,7 @@ import { AppChrome } from "@/components/app-chrome/AppChrome";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 // Brand faces, used only by the logo lockup in the app chrome: "Sparks" is set
-// in Orbitron, the "Energy Reconcilliation" tagline in Orbit.
+// in Orbitron, the "Utility Intelligence" tagline in Orbit.
 const orbitron = Orbitron({ subsets: ["latin"], weight: ["500", "600"], variable: "--font-orbitron" });
 const orbit = Orbit({ subsets: ["latin"], weight: "400", variable: "--font-orbit" });
 

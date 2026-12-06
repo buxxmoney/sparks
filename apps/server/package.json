@@ -20,7 +20,7 @@
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.30.10",
     "hono": "^4.0.0",
-    "playwright": "^1.40.0",
+    "pdfmake": "^0.3.16",
     "resend": "^6.17.1",
     "tsx": "^4.19.2",
     "zod": "^3.25.0"
@@ -28,6 +28,7 @@
   "devDependencies": {
     "@types/bun": "latest",
     "@types/node": "^20.11.0",
+    "@types/pdfmake": "^0.3.5",
     "typescript": "^5.4.5"
   }
 }

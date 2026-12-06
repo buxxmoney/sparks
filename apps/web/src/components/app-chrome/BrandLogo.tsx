@@ -51,7 +51,7 @@ export function BrandLogo({ compact = false }: { compact?: boolean }) {
                 color: "var(--color-text-secondary, #737373)",
               }}
             >
-              Energy Reconcilliation
+              Utility Intelligence
             </span>
           </span>
         )}

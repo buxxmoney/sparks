@@ -56,7 +56,7 @@ The browser only ever talks to `app.*` (which it can only reach after passing th
 
 1. Railway → New Project → **Deploy from GitHub repo** → pick this repo.
 2. Settings:
-   - There's a **`Dockerfile` at the repo root** — Railway auto-detects and builds it. No start command needed (the Dockerfile's `CMD` runs the server, which reads `PORT` automatically). The image is pinned to Playwright 1.61.1 (so sealed-PDF Chromium works) and installs `poppler-utils`.
+   - There's a **`Dockerfile` at the repo root** — Railway auto-detects and builds it. No start command needed (the Dockerfile's `CMD` runs the server, which reads `PORT` automatically). The image is plain `node:22-bookworm-slim` plus `poppler-utils`; PDFs are rendered in pure JS (pdfmake), so no browser is installed.
    - If Railway insists on a Nixpacks build, set the builder to **Dockerfile** in service settings.
 3. **Environment variables** (Railway → Variables):
    | Key | Value |
@@ -118,8 +118,8 @@ Keep your existing Resend records untouched.
 ## Gotchas (read before debugging)
 
 - **Cloudflare Access requires the domain on Cloudflare nameservers** (prereq 1). Without it, use Vercel's built-in Password Protection instead (one shared password; Vercel → Settings → Deployment Protection).
-- **Sealed-PDF generation uses Playwright/Chromium** (`reports.ts`) — **handled** by the root `Dockerfile` (Playwright base image with Chromium + libs preinstalled, pinned to the installed 1.61.1). If you ever bump the `playwright` dependency, bump the `FROM` tag in the `Dockerfile` to match, or Chromium won't be found.
-- **`poppler-utils`** (`pdftotext`) — installed by the `Dockerfile`; makes invoice parsing faster/cheaper. Without it the parser falls back to Chromium-vision automatically (graceful).
+- **PDF generation** (bill-check and billing reports) uses **pdfmake** (`apps/server/src/pdf.ts`) — pure JavaScript, no Chromium or system libraries needed. It uses the built-in PDF Helvetica fonts, so document text must stay within Latin-1 plus typographic punctuation.
+- **`poppler-utils`** (`pdftotext`) — installed by the `Dockerfile`; makes invoice parsing faster/cheaper. Without it the parser falls back to Claude vision automatically (graceful).
 - **Self-signup is still open** — fine here because Access gates the whole app to your two emails. **Before any public launch**, gate `/auth/signup`.
 - **`x-organization-id` header:** the web client sends the selected org id as a header; it's in the CORS allowlist already. If org-scoped calls 403 after deploy, it's usually a stale org id in `localStorage` — sign out/in.
 - **Backend must be restarted / redeployed** whenever server code changes (no hot reload in prod — Railway redeploys on push).

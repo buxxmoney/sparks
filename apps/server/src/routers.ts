@@ -79,6 +79,7 @@ import {
   dispatchReviewSubmitted,
 } from "./notifications";
 import { assertMeteredDataInPeriod } from "./report-guards";
+import { renderBillingReportPdf } from "./billing-report";
 import { TtlCache } from "./cache";
 import { catalogueProfileRows, listCatalogue, loadSchedules } from "./tariff-catalogue";
 
@@ -155,6 +156,7 @@ import {
   reconciliationGetInput,
   reconciliationListInput,
   reconciliationListVersionsInput,
+  reportBillingReportInput,
   reportGetPdfInput,
   siteAccessGrantInput,
   siteAccessListInput,
@@ -4168,6 +4170,148 @@ export async function readingsTariffSheet(ctx: AuthContext, input: unknown) {
     tariffName: profile.name,
     rates,
     document,
+  };
+}
+
+/**
+ * Generate the billing report PDF for one billing period and hand back a
+ * short-lived download link.
+ *
+ * The charges come straight from `readingsBillToDate` — the same pricing the
+ * dashboard's cost card shows for that period — so the report can never disagree
+ * with the figure the customer has already seen. This handler only adds what the
+ * page needs around those figures (site, meters, tariff provenance) and renders it.
+ *
+ * Generated on demand and not sealed: unlike a bill-check report it is a view of
+ * the current data, so each request re-renders. Stored under a fresh key so a
+ * link already handed out keeps pointing at the document it was issued for.
+ */
+export async function reportBillingReport(ctx: AuthContext, input: unknown) {
+  const parsed = reportBillingReportInput.parse(input);
+  await requireSiteAccess(ctx, parsed.siteId);
+
+  const bill = await readingsBillToDate(ctx, {
+    siteId: parsed.siteId,
+    ...(parsed.asOf ? { asOf: parsed.asOf } : {}),
+  });
+  if (bill.status === "no_tariff") {
+    throw new PreconditionError(
+      "No tariff is assigned to this site, so there are no charges to report. Assign a tariff first.",
+    );
+  }
+  if (
+    bill.status !== "priced" ||
+    bill.totalCents === null ||
+    bill.vatCents === null ||
+    bill.totalInclVatCents === null ||
+    !bill.usage
+  ) {
+    throw new PreconditionError(
+      "No metered data was recorded for this billing period, so a billing report cannot be produced for it.",
+    );
+  }
+
+  const periodStart = new Date(bill.periodStart);
+  const periodEnd = new Date(bill.periodEnd);
+
+  const [site, siteMeters, assignments] = await Promise.all([
+    db.query.sites.findFirst({ where: eq(sites.id, parsed.siteId) }),
+    db.query.meters.findMany({ where: eq(meters.siteId, parsed.siteId) }),
+    db.query.siteTariffAssignments.findMany({
+      where: and(
+        eq(siteTariffAssignments.siteId, parsed.siteId),
+        eq(siteTariffAssignments.role, "landlord"),
+      ),
+    }),
+  ]);
+  if (!site) throw new PreconditionError("Site not found");
+
+  // The tariff(s) in force during the period — the same overlap rule billToDate
+  // prices with. The one in force at the period start supplies the headline name
+  // and the VAT / minimum-demand rules; a mid-period change is rare, and each
+  // line's own `source` still cites the schedule it was priced from.
+  const overlapping = assignments
+    .filter(
+      (a) =>
+        a.effectiveFrom.getTime() < periodEnd.getTime() &&
+        (!a.effectiveTo || a.effectiveTo.getTime() > periodStart.getTime()),
+    )
+    .sort((a, b) => a.effectiveFrom.getTime() - b.effectiveFrom.getTime());
+  const primaryAssignment =
+    [...overlapping].reverse().find((a) => a.effectiveFrom.getTime() <= periodStart.getTime()) ??
+    overlapping[0];
+  const profileRows = await Promise.all(
+    [...new Set(overlapping.map((a) => a.tariffProfileId))].map((id) =>
+      db.query.tariffProfiles.findFirst({ where: eq(tariffProfiles.id, id) }),
+    ),
+  );
+  const profilesById = new Map(
+    profileRows.filter((p): p is NonNullable<typeof p> => !!p).map((p) => [p.id, p]),
+  );
+  const primary = primaryAssignment ? profilesById.get(primaryAssignment.tariffProfileId) : undefined;
+  const rules = (primary?.pricingRules ?? {}) as { vatFraction?: number; minDemandKva?: number };
+
+  const tariffDocuments = [
+    ...new Set(
+      [...profilesById.values()].flatMap((p) =>
+        Array.isArray(p.sources)
+          ? (p.sources as Array<{ title?: unknown }>)
+              .map((s) => (typeof s?.title === "string" ? s.title : null))
+              .filter((t): t is string => !!t)
+          : [],
+      ),
+    ),
+  ];
+
+  const issuedAt = new Date();
+  const pdf = await renderBillingReportPdf({
+    site: {
+      name: site.name,
+      addressLine1: site.addressLine1,
+      city: site.city,
+      province: site.province,
+    },
+    periodStart,
+    periodEnd,
+    pricedTo: new Date(bill.asOf),
+    isClosed: bill.isClosed,
+    tariffName: bill.tariffName ?? primary?.name ?? "Assigned tariff",
+    distributor: primary?.distributor ?? null,
+    tariffDocuments,
+    meters: siteMeters.map((m) => ({ serialNumber: m.serialNumber, model: m.model })),
+    usage: {
+      activeEnergyKwh: Number(bill.usage.activeEnergyKwh),
+      reactiveEnergyKvarh: Number(bill.usage.reactiveEnergyKvarh),
+      peakDemandKva: Number(bill.usage.peakDemandKva),
+      intervalCount: bill.intervalCount,
+    },
+    lines: bill.lines,
+    totalCents: bill.totalCents,
+    vatCents: bill.vatCents,
+    totalInclVatCents: bill.totalInclVatCents,
+    vatFraction: typeof rules.vatFraction === "number" ? rules.vatFraction : null,
+    minimumDemandKva: typeof rules.minDemandKva === "number" ? rules.minDemandKva : null,
+    notApplied: bill.notApplied,
+    issuedAt,
+    timezone: site.timezone,
+  });
+
+  const slug =
+    site.name
+      .normalize("NFKD")
+      .replace(/[^A-Za-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60) || "site";
+  const filename = `Sparks-Billing-Report_${slug}_${bill.periodStart.slice(0, 10)}.pdf`;
+  const key = `billing-reports/${parsed.siteId}/${issuedAt.getTime()}/${filename}`;
+  await putObject(key, pdf, "application/pdf");
+
+  return {
+    url: await signObjectUrl(key, 3600),
+    filename,
+    periodStart: bill.periodStart,
+    periodEnd: bill.periodEnd,
+    isClosed: bill.isClosed,
   };
 }
 

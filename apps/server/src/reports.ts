@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import type { Device, Meter, Reconciliation, Site } from "@sparks/db";
-import { chromium } from "playwright";
+import type { Content, TableCell, TDocumentDefinitions } from "pdfmake/interfaces";
+import { sparksLogo } from "./billing-report";
+import { MM, renderPdf } from "./pdf";
 
 export interface ReportData {
   reconciliation: Reconciliation;
@@ -13,13 +15,108 @@ export interface ReportData {
   generatedAt?: Date; // Optional for testing; defaults to now()
 }
 
+const INK = "#1a1a1a";
+const MUTED = "#666666";
+const ACCENT = "#0066cc";
+const OVER = "#d9534f";
+const UNDER = "#2e7d32";
+const CONTENT_WIDTH = (210 - 30) * MM;
+
+const formatCents = (cents: number | null): string => {
+  if (cents === null) return "—";
+  return `R${(cents / 100).toFixed(2)}`;
+};
+
+const formatNumber = (val: string | number | null, decimals = 3): string => {
+  if (val === null) return "—";
+  return Number(val).toFixed(decimals);
+};
+
+/** "+R12.00" / "-R12.00" / "R0.00", coloured by direction (over-charge is red). */
+function discrepancyCell(
+  cents: number | null | undefined,
+  opts: { bold?: boolean; fillColor?: string } = {},
+): TableCell {
+  const d = cents ?? 0;
+  return {
+    text: `${d > 0 ? "+" : d < 0 ? "-" : ""}${formatCents(Math.abs(d))}`,
+    color: d > 0 ? OVER : d < 0 ? UNDER : INK,
+    ...opts,
+  };
+}
+
+const SECTION_TABLE_LAYOUT = {
+  hLineWidth: () => 0.6,
+  vLineWidth: () => 0.6,
+  hLineColor: () => "#dddddd",
+  vLineColor: () => "#dddddd",
+  fillColor: (row: number) => (row === 0 ? "#f0f0f0" : null),
+  paddingLeft: () => 6,
+  paddingRight: () => 6,
+  paddingTop: () => 5,
+  paddingBottom: () => 5,
+};
+
+/** A titled block with a blue rule down its left edge, as the report has always looked. */
+function section(title: string, body: Content[]): Content {
+  return {
+    margin: [0, 16, 0, 0],
+    unbreakable: true,
+    table: {
+      widths: ["*"],
+      body: [
+        [
+          {
+            fillColor: "#f9f9f9",
+            margin: [8, 6, 8, 8],
+            stack: [{ text: title, bold: true, fontSize: 12, color: ACCENT, margin: [0, 0, 0, 8] }, ...body],
+          },
+        ],
+      ],
+    },
+    layout: {
+      hLineWidth: () => 0,
+      vLineWidth: (i) => (i === 0 ? 3 : 0),
+      vLineColor: () => ACCENT,
+    },
+  };
+}
+
+/** Label/value pairs laid out two to a row. */
+function fieldGrid(fields: Array<[string, string]>): Content {
+  const cell = ([label, value]: [string, string]): TableCell => ({
+    stack: [
+      { text: label, fontSize: 8.5, color: MUTED },
+      { text: value || "—", fontSize: 10.5 },
+    ],
+  });
+  const rows: TableCell[][] = [];
+  for (let i = 0; i < fields.length; i += 2) {
+    rows.push([cell(fields[i]), fields[i + 1] ? cell(fields[i + 1]) : ""]);
+  }
+  return {
+    table: { widths: ["*", "*"], body: rows },
+    layout: {
+      hLineWidth: () => 0.6,
+      vLineWidth: () => 0.6,
+      hLineColor: () => "#dddddd",
+      vLineColor: () => "#dddddd",
+      fillColor: () => "#ffffff",
+      paddingLeft: () => 8,
+      paddingRight: () => 8,
+      paddingTop: () => 6,
+      paddingBottom: () => 6,
+    },
+  };
+}
+
 /**
- * Render reconciliation report to HTML.
+ * The meter-verified bill check report as a pdfmake document. PURE.
  * Includes: site/meter provenance, billing window, measured data,
  * expected vs actual pricing, data-integrity status with gaps flagged,
  * and NERSA recourse path.
  */
-export function renderReportHtml(data: ReportData): string {
+export function buildReportDoc(data: ReportData): TDocumentDefinitions {
   const {
     reconciliation: recon,
     site,
@@ -29,15 +126,13 @@ export function renderReportHtml(data: ReportData): string {
     ceilingTariffName,
   } = data;
 
-  const formatCents = (cents: number | null): string => {
-    if (cents === null) return "—";
-    return `R${(cents / 100).toFixed(2)}`;
-  };
-
-  const formatNumber = (val: string | number | null, decimals = 3): string => {
-    if (val === null) return "—";
-    return Number(val).toFixed(decimals);
-  };
+  const longDate = (d: Date) =>
+    new Date(d).toLocaleDateString("en-ZA", {
+      weekday: "short",
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
 
   // Component-by-component comparison, persisted in the reconciliation breakdown.
   const components =
@@ -51,362 +146,204 @@ export function renderReportHtml(data: ReportData): string {
         }>;
       } | null
     )?.components ?? [];
-  const componentRows = components
-    .map((c) => {
-      const d = c.discrepancyVsLandlordCents;
-      const cls = d > 0 ? "negative" : d < 0 ? "positive" : "";
-      return `<tr>
-        <td>${c.label}</td>
-        <td>${formatCents(c.chargedCents)}</td>
-        <td>${formatCents(c.expectedLandlordCents)}</td>
-        <td class="${cls}">${d > 0 ? "+" : ""}${formatCents(d)}</td>
-      </tr>`;
-    })
-    .join("");
-  const componentSection = components.length
-    ? `<div class="section">
-      <h2>Charge-by-charge comparison</h2>
-      <table class="pricing-table">
-        <thead><tr><th>Component</th><th>Charged</th><th>Expected (landlord tariff)</th><th>Discrepancy</th></tr></thead>
-        <tbody>${componentRows}
-          <tr class="discrepancy">
-            <td>Total</td>
-            <td>${formatCents(recon.chargedTotalCents)}</td>
-            <td>${formatCents(recon.expectedLandlordCents)}</td>
-            <td class="${(recon.discrepancyVsLandlordCents ?? 0) > 0 ? "negative" : "positive"}">${(recon.discrepancyVsLandlordCents ?? 0) > 0 ? "+" : ""}${formatCents(recon.discrepancyVsLandlordCents)}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p style="font-size:11px;color:#777;margin-top:8px;">A positive discrepancy indicates the amount charged exceeds what the meter reading priced at the landlord tariff supports.</p>
-    </div>`
-    : "";
 
-  const gapsText =
-    recon.dataIntegrityStatus === "gaps_present"
-      ? `⚠ Data contains ${recon.gapCount} gap(s) totaling ${recon.gapMinutesTotal} minutes. Measured data may understate actual usage.`
-      : "✓ No data gaps detected during billing period.";
+  const pricingRows: TableCell[][] = [
+    ["Tariff", "Expected Charge", "Actual Charge", "Discrepancy"].map((t) => ({ text: t, bold: true })),
+    [
+      `Landlord Stated (${landlordTariffName})`,
+      formatCents(recon.expectedLandlordCents),
+      formatCents(recon.chargedTotalCents),
+      discrepancyCell(recon.discrepancyVsLandlordCents),
+    ],
+  ];
+  if (ceilingTariffName) {
+    pricingRows.push([
+      `Legal Ceiling (${ceilingTariffName})`,
+      formatCents(recon.expectedCeilingCents),
+      formatCents(recon.chargedTotalCents),
+      discrepancyCell(recon.discrepancyVsCeilingCents),
+    ]);
+  }
 
-  const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Electricity Reconciliation Report</title>
-  <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      line-height: 1.6;
-      color: #333;
-      margin: 0;
-      padding: 20px;
-      background: #fff;
-    }
-    .container { max-width: 900px; margin: 0 auto; }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding-bottom: 16px;
-      margin-bottom: 20px;
-      border-bottom: 2px solid #0b1220;
-    }
-    .brand .mark {
-      width: 40px;
-      height: 40px;
-      border-radius: 9px;
-      background: #0b1220;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .brand .wordmark { font-size: 20px; font-weight: 700; color: #0b1220; letter-spacing: -0.01em; }
-    .brand .tagline { font-size: 11px; color: #888; margin-top: 1px; }
-    h1 { font-size: 24px; margin: 0 0 10px 0; color: #1a1a1a; }
-    .subtitle { color: #666; font-size: 14px; margin-bottom: 20px; }
-    .section {
-      margin-top: 30px;
-      padding: 15px;
-      background: #f9f9f9;
-      border-left: 4px solid #0066cc;
-    }
-    .section h2 {
-      margin: 0 0 15px 0;
-      font-size: 16px;
-      color: #0066cc;
-    }
-    .provenance-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 15px;
-      margin-bottom: 15px;
-    }
-    .provenance-item {
-      background: #fff;
-      padding: 10px;
-      border: 1px solid #ddd;
-      border-radius: 4px;
-    }
-    .provenance-item label {
-      display: block;
-      font-size: 12px;
-      color: #666;
-      margin-bottom: 4px;
-      font-weight: 500;
-    }
-    .provenance-item .value {
-      font-size: 14px;
-      color: #1a1a1a;
-      word-break: break-word;
-    }
-    .pricing-table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 15px 0;
-      background: #fff;
-    }
-    .pricing-table th {
-      background: #f0f0f0;
-      border: 1px solid #ddd;
-      padding: 10px;
-      text-align: left;
-      font-weight: 600;
-      font-size: 13px;
-    }
-    .pricing-table td {
-      border: 1px solid #ddd;
-      padding: 10px;
-      font-size: 13px;
-    }
-    .pricing-table tr.discrepancy td {
-      background: #fff8e6;
-      font-weight: 600;
-    }
-    .pricing-table .negative { color: #d9534f; }
-    .pricing-table .positive { color: #5cb85c; }
-    .data-integrity {
-      padding: 10px;
-      border-radius: 4px;
-      margin: 15px 0;
-      font-size: 13px;
-    }
-    .data-integrity.clean {
-      background: #e8f5e9;
-      color: #2e7d32;
-      border-left: 4px solid #2e7d32;
-    }
-    .data-integrity.gaps {
-      background: #fff3e0;
-      color: #e65100;
-      border-left: 4px solid #e65100;
-    }
-    .nersa-section {
-      background: #f5f5f5;
-      padding: 15px;
-      border-radius: 4px;
-      font-size: 12px;
-      line-height: 1.7;
-      color: #555;
-    }
-    .timestamp {
-      text-align: right;
-      font-size: 11px;
-      color: #999;
-      margin-top: 30px;
-      padding-top: 15px;
-      border-top: 1px solid #ddd;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="brand">
-      <span class="mark">
-        <svg width="26" height="26" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M6 24 H15.5 C18.2 24 18.6 37 22 37 C25.4 37 25 11 28.5 11 C32 11 31.8 24 34.5 24 H42"
-            stroke="#3b82f6" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </span>
-      <span>
-        <div class="wordmark">Sparks</div>
-        <div class="tagline">Energy Reconciliation</div>
-      </span>
-    </div>
-    <h1>Meter-Verified Bill Check</h1>
-    <div class="subtitle">Your metered usage checked against the billed amount</div>
+  const componentSection: Content[] = components.length
+    ? [
+        section("Charge-by-charge comparison", [
+          {
+            fontSize: 9.5,
+            table: {
+              headerRows: 1,
+              dontBreakRows: true,
+              widths: ["*", "auto", "auto", "auto"],
+              body: [
+                ["Component", "Charged", "Expected (landlord tariff)", "Discrepancy"].map(
+                  (t): TableCell => ({ text: t, bold: true }),
+                ),
+                ...components.map((c): TableCell[] => [
+                  c.label,
+                  formatCents(c.chargedCents),
+                  formatCents(c.expectedLandlordCents),
+                  discrepancyCell(c.discrepancyVsLandlordCents),
+                ]),
+                [
+                  { text: "Total", bold: true, fillColor: "#fff8e6" },
+                  { text: formatCents(recon.chargedTotalCents), bold: true, fillColor: "#fff8e6" },
+                  { text: formatCents(recon.expectedLandlordCents), bold: true, fillColor: "#fff8e6" },
+                  discrepancyCell(recon.discrepancyVsLandlordCents, {
+                    bold: true,
+                    fillColor: "#fff8e6",
+                  }),
+                ],
+              ],
+            },
+            layout: SECTION_TABLE_LAYOUT,
+          },
+          {
+            text: "A positive discrepancy indicates the amount charged exceeds what the meter reading priced at the landlord tariff supports.",
+            fontSize: 8.5,
+            color: "#777777",
+            margin: [0, 6, 0, 0],
+          },
+        ]),
+      ]
+    : [];
 
-    <!-- Site & Meter Provenance -->
-    <div class="section">
-      <h2>Site & Meter Information</h2>
-      <div class="provenance-grid">
-        <div class="provenance-item">
-          <label>Site Name</label>
-          <div class="value">${site.name || "—"}</div>
-        </div>
-        <div class="provenance-item">
-          <label>Address</label>
-          <div class="value">${[site.addressLine1, site.city, site.province].filter(Boolean).join(", ") || "—"}</div>
-        </div>
-        <div class="provenance-item">
-          <label>Meter Serial Number</label>
-          <div class="value">${meter.serialNumber}</div>
-        </div>
-        <div class="provenance-item">
-          <label>Device Serial Number</label>
-          <div class="value">${device?.serialNumber || "—"}</div>
-        </div>
-        <div class="provenance-item">
-          <label>Meter Model</label>
-          <div class="value">${meter.model || "—"}</div>
-        </div>
-        <div class="provenance-item">
-          <label>Installed Date</label>
-          <div class="value">${meter.installedAt ? new Date(meter.installedAt).toLocaleDateString("en-ZA") : "—"}</div>
-        </div>
-      </div>
-    </div>
+  const gaps = recon.dataIntegrityStatus === "gaps_present";
+  const integrity: Content = {
+    table: {
+      widths: ["*"],
+      body: [
+        [
+          {
+            text: gaps
+              ? `Data contains ${recon.gapCount} gap(s) totaling ${recon.gapMinutesTotal} minutes. Measured data may understate actual usage.`
+              : "No data gaps detected during billing period.",
+            color: gaps ? "#e65100" : UNDER,
+            fillColor: gaps ? "#fff3e0" : "#e8f5e9",
+            fontSize: 10,
+            margin: [6, 4, 6, 4],
+          },
+        ],
+      ],
+    },
+    layout: {
+      hLineWidth: () => 0,
+      vLineWidth: (i) => (i === 0 ? 3 : 0),
+      vLineColor: () => (gaps ? "#e65100" : UNDER),
+    },
+  };
 
-    <!-- Billing Window -->
-    <div class="section">
-      <h2>Billing Window & Measurement Interval</h2>
-      <div class="provenance-grid">
-        <div class="provenance-item">
-          <label>Period Start</label>
-          <div class="value">${new Date(recon.billingPeriodStart).toLocaleDateString("en-ZA", { weekday: "short", year: "numeric", month: "short", day: "numeric" })}</div>
-        </div>
-        <div class="provenance-item">
-          <label>Period End</label>
-          <div class="value">${new Date(recon.billingPeriodEnd).toLocaleDateString("en-ZA", { weekday: "short", year: "numeric", month: "short", day: "numeric" })}</div>
-        </div>
-        <div class="provenance-item">
-          <label>Boundary Inclusivity</label>
-          <div class="value">${recon.boundaryInclusivity === "half_open" ? "Half-open (exclusive end)" : recon.boundaryInclusivity === "inclusive" ? "Inclusive" : recon.boundaryInclusivity}</div>
-        </div>
-        <div class="provenance-item">
-          <label>Demand Interval</label>
-          <div class="value">${recon.demandIntervalMinutes} minutes</div>
-        </div>
-      </div>
-    </div>
+  const boundary =
+    recon.boundaryInclusivity === "half_open"
+      ? "Half-open (exclusive end)"
+      : recon.boundaryInclusivity === "inclusive"
+        ? "Inclusive"
+        : String(recon.boundaryInclusivity ?? "—");
 
-    <!-- Measured Data -->
-    <div class="section">
-      <h2>Measured Usage Data</h2>
-      <div class="provenance-grid">
-        <div class="provenance-item">
-          <label>Active Energy</label>
-          <div class="value">${formatNumber(recon.measuredActiveKwh)} kWh</div>
-        </div>
-        <div class="provenance-item">
-          <label>Maximum Demand</label>
-          <div class="value">${formatNumber(recon.measuredMaxDemandKva, 2)} kVA</div>
-        </div>
-        <div class="provenance-item">
-          <label>Reactive Energy</label>
-          <div class="value">${formatNumber(recon.measuredReactiveKvarh)} kVAr·h</div>
-        </div>
-        <div class="provenance-item">
-          <label>Status</label>
-          <div class="value">${recon.status === "final" ? "Final" : "Draft"}</div>
-        </div>
-      </div>
-    </div>
+  const content: Content[] = [
+    {
+      columns: [sparksLogo(40 * MM)],
+    },
+    {
+      canvas: [{ type: "line", x1: 0, y1: 0, x2: CONTENT_WIDTH, y2: 0, lineWidth: 1.5, lineColor: "#0b1220" }],
+      margin: [0, 10, 0, 14],
+    },
+    { text: "Meter-Verified Bill Check", bold: true, fontSize: 18 },
+    {
+      text: "Your metered usage checked against the billed amount",
+      color: MUTED,
+      fontSize: 11,
+      margin: [0, 2, 0, 0],
+    },
 
-    <!-- Pricing Comparison -->
-    <div class="section">
-      <h2>Pricing Comparison: Expected vs. Charged</h2>
-      <table class="pricing-table">
-        <thead>
-          <tr>
-            <th>Tariff</th>
-            <th>Expected Charge</th>
-            <th>Actual Charge</th>
-            <th>Discrepancy</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Landlord Stated (${landlordTariffName})</td>
-            <td>${formatCents(recon.expectedLandlordCents)}</td>
-            <td>${formatCents(recon.chargedTotalCents)}</td>
-            <td class="${recon.discrepancyVsLandlordCents && recon.discrepancyVsLandlordCents < 0 ? "negative" : "positive"}">
-              ${recon.discrepancyVsLandlordCents ? (recon.discrepancyVsLandlordCents < 0 ? "−" : "+") : ""}${formatCents(Math.abs(recon.discrepancyVsLandlordCents || 0))}
-            </td>
-          </tr>
-          ${
-            ceilingTariffName
-              ? `
-          <tr>
-            <td>Legal Ceiling (${ceilingTariffName})</td>
-            <td>${formatCents(recon.expectedCeilingCents)}</td>
-            <td>${formatCents(recon.chargedTotalCents)}</td>
-            <td class="${recon.discrepancyVsCeilingCents && recon.discrepancyVsCeilingCents < 0 ? "negative" : "positive"}">
-              ${recon.discrepancyVsCeilingCents ? (recon.discrepancyVsCeilingCents < 0 ? "−" : "+") : ""}${formatCents(Math.abs(recon.discrepancyVsCeilingCents || 0))}
-            </td>
-          </tr>
-          `
-              : ""
-          }
-        </tbody>
-      </table>
-    </div>
+    section("Site & Meter Information", [
+      fieldGrid([
+        ["Site Name", site.name || "—"],
+        ["Address", [site.addressLine1, site.city, site.province].filter(Boolean).join(", ") || "—"],
+        ["Meter Serial Number", meter.serialNumber],
+        ["Device Serial Number", device?.serialNumber || "—"],
+        ["Meter Model", meter.model || "—"],
+        [
+          "Installed Date",
+          meter.installedAt ? new Date(meter.installedAt).toLocaleDateString("en-ZA") : "—",
+        ],
+      ]),
+    ]),
 
-    ${componentSection}
+    section("Billing Window & Measurement Interval", [
+      fieldGrid([
+        ["Period Start", longDate(recon.billingPeriodStart)],
+        ["Period End", longDate(recon.billingPeriodEnd)],
+        ["Boundary Inclusivity", boundary],
+        ["Demand Interval", `${recon.demandIntervalMinutes} minutes`],
+      ]),
+    ]),
 
-    <!-- Data Integrity -->
-    <div class="section">
-      <h2>Data Integrity Status</h2>
-      <div class="data-integrity ${recon.dataIntegrityStatus === "gaps_present" ? "gaps" : "clean"}">
-        ${gapsText}
-      </div>
-    </div>
+    section("Measured Usage Data", [
+      fieldGrid([
+        ["Active Energy", `${formatNumber(recon.measuredActiveKwh)} kWh`],
+        ["Maximum Demand", `${formatNumber(recon.measuredMaxDemandKva, 2)} kVA`],
+        ["Reactive Energy", `${formatNumber(recon.measuredReactiveKvarh)} kVArh`],
+        ["Status", recon.status === "final" ? "Final" : "Draft"],
+      ]),
+    ]),
 
-    <!-- NERSA Recourse -->
-    <div class="section">
-      <h2>Consumer Recourse &amp; Regulatory Framework</h2>
-      <div class="nersa-section">
-        <p><strong>If this reconciliation indicates overcharging:</strong></p>
-        <ol style="margin: 10px 0; padding-left: 20px;">
-          <li>Report discrepancies to your electricity provider within 30 days of invoice receipt.</li>
-          <li>Request a detailed breakdown of charges and meter readings.</li>
-          <li>If unresolved, escalate to your provincial Energy Regulator (NERSA) or local authority.</li>
-          <li>Preserve this report as evidence of measured vs. billed discrepancies.</li>
-        </ol>
-        <p style="margin-top: 15px; font-size: 11px; color: #777;">
-          This report reconciles measured electrical consumption against landlord and legal ceiling tariffs.
-          It provides supporting evidence for any dispute regarding billing accuracy.
-          Legal ceiling tariffs are set under NERSA regulations; landlord tariffs reflect contractual arrangements.
-        </p>
-      </div>
-    </div>
+    section("Pricing Comparison: Expected vs. Charged", [
+      {
+        fontSize: 9.5,
+        table: { headerRows: 1, widths: ["*", "auto", "auto", "auto"], body: pricingRows },
+        layout: SECTION_TABLE_LAYOUT,
+      },
+    ]),
 
-    <div class="timestamp">
-      Report generated: ${(data.generatedAt || new Date()).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })}
-    </div>
-  </div>
-</body>
-</html>`;
+    ...componentSection,
 
-  return html;
+    section("Data Integrity Status", [integrity]),
+
+    section("Consumer Recourse & Regulatory Framework", [
+      { text: "If this reconciliation indicates overcharging:", bold: true, fontSize: 9.5 },
+      {
+        ol: [
+          "Report discrepancies to your electricity provider within 30 days of invoice receipt.",
+          "Request a detailed breakdown of charges and meter readings.",
+          "If unresolved, escalate to your provincial Energy Regulator (NERSA) or local authority.",
+          "Preserve this report as evidence of measured vs. billed discrepancies.",
+        ],
+        fontSize: 9.5,
+        color: "#555555",
+        margin: [0, 6, 0, 0],
+      },
+      {
+        text: "This report reconciles measured electrical consumption against landlord and legal ceiling tariffs. It provides supporting evidence for any dispute regarding billing accuracy. Legal ceiling tariffs are set under NERSA regulations; landlord tariffs reflect contractual arrangements.",
+        fontSize: 8.5,
+        color: "#777777",
+        margin: [0, 10, 0, 0],
+      },
+    ]),
+
+    {
+      canvas: [{ type: "line", x1: 0, y1: 0, x2: CONTENT_WIDTH, y2: 0, lineWidth: 0.6, lineColor: "#dddddd" }],
+      margin: [0, 20, 0, 6],
+    },
+    {
+      text: `Report generated: ${(data.generatedAt || new Date()).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })}`,
+      alignment: "right",
+      fontSize: 8.5,
+      color: "#999999",
+    },
+  ];
+
+  return {
+    pageSize: "A4",
+    pageMargins: [15 * MM, 15 * MM, 15 * MM, 15 * MM],
+    info: { title: "Electricity Reconciliation Report", creator: "Sparks" },
+    defaultStyle: { fontSize: 10, color: "#333333", lineHeight: 1.2 },
+    content,
+  };
 }
 
-/**
- * Render HTML to PDF using Playwright/Chromium.
- * Returns Buffer containing the PDF.
- */
-export async function renderHtmlToPdf(html: string): Promise<Buffer> {
-  const browser = await chromium.launch();
-  try {
-    const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: "networkidle" });
-    const pdfBuffer = await page.pdf({
-      format: "A4",
-      margin: { top: 20, bottom: 20, left: 20, right: 20 },
-    });
-    await page.close();
-    return pdfBuffer;
-  } finally {
-    await browser.close();
-  }
+/** Render the bill check report to PDF bytes. */
+export function renderReportPdf(data: ReportData): Promise<Buffer> {
+  return renderPdf(buildReportDoc(data));
 }
 
 /**
