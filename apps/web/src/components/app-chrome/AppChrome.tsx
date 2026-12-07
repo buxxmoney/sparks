@@ -4,6 +4,7 @@ import { AppShell } from "@astryxdesign/core/AppShell";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useSession } from "@/lib/useSession";
+import { useIsDemo } from "@/lib/demo/mode";
 import { AppSideNav } from "./Sidebar";
 import { Topbar } from "./Topbar";
 
@@ -17,6 +18,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
   const router = useRouter();
   const { session, loading } = useSession();
+  const isDemo = useIsDemo();
   const bare = isBareRoute(pathname);
   // Lifted (not left uncontrolled inside SideNav) so Topbar can size the
   // header's logo cell to match — see Sidebar.tsx's AppSideNav comment.
@@ -76,6 +78,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           flexDirection: "column",
         }}
       >
+        {isDemo ? <DemoNotice /> : null}
         <div style={{ flexGrow: 1 }}>{children}</div>
         <footer
           style={{
@@ -96,5 +99,26 @@ export function AppChrome({ children }: { children: ReactNode }) {
         </footer>
       </div>
     </AppShell>
+  );
+}
+
+// Shown on every demo page, so nobody mistakes the simulated figures for a real
+// site's. Deliberately plain: it should inform, not compete with the dashboard.
+function DemoNotice() {
+  return (
+    <div
+      role="note"
+      style={{
+        marginBottom: 20,
+        padding: "10px 14px",
+        border: "1px solid var(--color-border, #ebebeb)",
+        borderRadius: "var(--radius-inner, 4px)",
+        background: "color-mix(in srgb, #2e7d32 6%, transparent)",
+        fontSize: 13,
+        lineHeight: 1.5,
+      }}
+    >
+      <strong>Live demo.</strong>&nbsp;The sites and meter readings are simulated.
+    </div>
   );
 }

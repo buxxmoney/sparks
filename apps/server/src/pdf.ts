@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import pdfmake from "pdfmake";
 import type { TDocumentDefinitions } from "pdfmake/interfaces";
+import { SPARKS_WORDMARK } from "./billing-report-doc";
 
 /**
  * PDF rendering for every document the server produces (bill-check reports,
@@ -47,14 +49,32 @@ function configure(): void {
   configured = true;
 }
 
-/** Render a pdfmake document definition to PDF bytes. */
+let cachedLogo: string | null = null;
+
+/** The Sparks wordmark as a data URI, so rendering needs no file or network access. */
+function sparksLogoDataUri(): string {
+  if (cachedLogo === null) {
+    const bytes = readFileSync(new URL("../assets/sparks-wordmark.png", import.meta.url));
+    cachedLogo = `data:image/png;base64,${bytes.toString("base64")}`;
+  }
+  return cachedLogo;
+}
+
+/**
+ * Render a pdfmake document definition to PDF bytes. Documents refer to the
+ * wordmark by name (see `sparksLogo`); it is supplied here.
+ */
 export async function renderPdf(doc: TDocumentDefinitions): Promise<Buffer> {
   configure();
   const bytes = await pdfmake
-    .createPdf({ ...doc, defaultStyle: { font: "Helvetica", ...(doc.defaultStyle ?? {}) } })
+    .createPdf({
+      ...doc,
+      images: { [SPARKS_WORDMARK]: sparksLogoDataUri(), ...(doc.images ?? {}) },
+      defaultStyle: { font: "Helvetica", ...(doc.defaultStyle ?? {}) },
+    })
     .getBuffer();
   return Buffer.from(bytes);
 }
 
-/** A4 in points, and the conversion from millimetres pdfmake measures in. */
-export const MM = 72 / 25.4;
+/** The conversion from millimetres to the points pdfmake measures in. */
+export { MM } from "./billing-report-doc";

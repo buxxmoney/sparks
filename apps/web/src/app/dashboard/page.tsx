@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Building2, MapPin } from "lucide-react";
+import { Building2, House, MapPin } from "lucide-react";
 import { Stack } from "@astryxdesign/core/Stack";
 import { Grid } from "@astryxdesign/core/Grid";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -16,6 +16,8 @@ import { useSession } from "@/lib/useSession";
 import { useRPC } from "@/lib/useRPC";
 import { useOrganization } from "@/lib/useOrganization";
 import { client } from "@/lib/client";
+import { DEMO_HOME_SITE_IDS } from "@/lib/demo/data";
+import { useAppHref, useIsDemo } from "@/lib/demo/mode";
 
 // Neutral, theme-agnostic icon tile (derives from currentColor so it works in
 // either light or dark mode without reaching for specific theme tokens).
@@ -38,6 +40,8 @@ const GRID_COLUMNS = { minWidth: 260, repeat: "fill" } as const;
 
 export default function DashboardPage() {
   const router = useRouter();
+  const appHref = useAppHref();
+  const isDemo = useIsDemo();
   const { session, loading: sessionLoading } = useSession();
   const { organizationId } = useOrganization();
 
@@ -85,13 +89,19 @@ export default function DashboardPage() {
       ) : sites.length > 0 ? (
         <Grid columns={GRID_COLUMNS} gap={4}>
           {sites.map((site) => (
-            <ClickableCard key={site.id} label={site.name} href={`/sites/${site.id}`} padding={5}>
+            <ClickableCard key={site.id} label={site.name} href={appHref(`/sites/${site.id}`)} padding={5}>
               <Stack gap={3} height="100%">
                 {/* Icon tile on the left, live status quietly in the corner —
                     matches the stat-tile language of the site dashboard. */}
                 <Stack direction="horizontal" justify="between" align="center" gap={2}>
                   <span style={iconTileStyle}>
-                    <Building2 size={18} />
+                    {/* Sites carry no building type yet; the demo knows which of
+                        its own sites is a home. */}
+                    {isDemo && DEMO_HOME_SITE_IDS.has(site.id) ? (
+                      <House size={18} />
+                    ) : (
+                      <Building2 size={18} />
+                    )}
                   </span>
                   <Stack direction="horizontal" gap={2} align="center">
                     <StatusDot variant="success" label={capitalize(site.status)} />

@@ -10,6 +10,7 @@ import { useRPC } from "@/lib/useRPC";
 import { useOrganization } from "@/lib/useOrganization";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { client } from "@/lib/client";
+import { useIsDemo } from "@/lib/demo/mode";
 import { signOut } from "@/lib/api";
 import { BrandLogo } from "./BrandLogo";
 import { SIDENAV_WIDTH, SIDENAV_WIDTH_COLLAPSED } from "./constants";
@@ -36,6 +37,7 @@ const TOPNAV_PADDING = 8;
 
 export function Topbar({ isSidebarCollapsed }: { isSidebarCollapsed: boolean }) {
   const { session } = useSession();
+  const isDemo = useIsDemo();
   const { organizationId } = useOrganization();
   const { data: memberships } = useRPC(() => client.session.listMemberships(), []);
   // Below the shell's `md` breakpoint the top bar is the only chrome and the
@@ -111,8 +113,14 @@ export function Topbar({ isSidebarCollapsed }: { isSidebarCollapsed: boolean }) 
                 // reachable, since it's still the account's login identity.
                 items: [{ label: email || "No email on file", icon: UserIcon, isDisabled: true }],
               },
-              { type: "divider" },
-              { label: "Sign out", icon: LogOut, onClick: handleSignOut },
+              // The demo has no session to end, and must never end a real one the
+              // visitor may hold in this browser.
+              ...(isDemo
+                ? []
+                : [
+                    { type: "divider" as const },
+                    { label: "Sign out", icon: LogOut, onClick: handleSignOut },
+                  ]),
             ]}
           />
         }

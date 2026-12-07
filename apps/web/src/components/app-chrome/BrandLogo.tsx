@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { Link } from "@astryxdesign/core/Link";
 import sparksMark from "@/assets/sparks-icon.png";
+import { useAppHref } from "@/lib/demo/mode";
 
 // The Sparks brand lockup in the app chrome: the waveform mark (PNG asset) with
 // the wordmark and tagline rendered as HTML text — "Sparks" in Orbitron, the
@@ -23,8 +24,9 @@ const LOCKUP_HEIGHT = 41;
 // `compact` drops the wordmark/tagline down to the icon alone — used when the
 // header's logo cell has shrunk to match a collapsed (icon-only) sidenav.
 export function BrandLogo({ compact = false }: { compact?: boolean }) {
+  const appHref = useAppHref();
   return (
-    <Link href="/dashboard" aria-label="Sparks — home">
+    <Link href={appHref("/dashboard")} aria-label="Sparks — home">
       <span style={{ display: "inline-flex", alignItems: "center", gap: 11, height: LOCKUP_HEIGHT }}>
         <Image src={sparksMark} alt="" priority style={{ height: 32, width: "auto" }} />
         {!compact && (

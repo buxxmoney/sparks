@@ -26,6 +26,7 @@ import { Link } from "@astryxdesign/core/Link";
 import { useRPC } from "@/lib/useRPC";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { client } from "@/lib/client";
+import { useAppHref, useIsDemo } from "@/lib/demo/mode";
 import { MetricStat, METRIC_HINTS, formatReading } from "@/components/metric";
 import { ConsumptionChart } from "@/components/charts/ConsumptionChart";
 import { type BillPeriodView, BillToDate } from "@/components/bill-to-date";
@@ -96,6 +97,8 @@ function InfoField({ label, children }: { label: string; children: ReactNode }) 
 export default function SiteDetailsPage() {
   const params = useParams();
   const siteId = params.siteId as string;
+  const isDemo = useIsDemo();
+  const appHref = useAppHref();
 
   // Live data refreshes every 30s (near-real-time load + consumption graphs).
   // `tick` bumps on an interval and is a dependency of the live queries below.
@@ -181,7 +184,7 @@ export default function SiteDetailsPage() {
       {/* Header */}
       <Stack direction="horizontal" justify="between" align="start" wrap="wrap" gap={3}>
         <Stack gap={2}>
-          <Link href={isOperator ? "/admin" : "/dashboard"}>
+          <Link href={isOperator ? "/admin" : appHref("/dashboard")}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <ArrowLeft size={16} /> {isOperator ? "Back to operator console" : "Back to sites"}
             </span>
@@ -206,7 +209,7 @@ export default function SiteDetailsPage() {
         {/* Invoices / bill checks / settings are the customer's workflow — an
             operator only monitors the live dashboard, so hide the whole action
             group for them (the server rejects these writes regardless). */}
-        {isOperator ? (
+        {isDemo ? null : isOperator ? (
           <Button
             label="Site settings"
             variant="secondary"

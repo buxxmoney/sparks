@@ -24,14 +24,17 @@ import {
 } from "lucide-react";
 
 import { client } from "@/lib/client";
+import { stripDemoBase, useAppHref, useIsDemo } from "@/lib/demo/mode";
 import { useOrganization } from "@/lib/useOrganization";
 import { useRPC } from "@/lib/useRPC";
 import { HAIRLINE } from "./constants";
 
 // Derive the active site id from the URL. "new" is the create-site route, not a
 // site id, so it must not surface the per-site sub-nav.
+// In the demo, paths are read as their signed-in equivalents ("/publicdemo/sites/x"
+// → "/sites/x") so the same matching applies; links are mapped back with appHref.
 function useNavContext() {
-  const pathname = usePathname() || "/";
+  const pathname = stripDemoBase(usePathname() || "/");
   const match = pathname.match(/^\/sites\/([^/]+)/);
   const siteId = match && match[1] !== "new" ? match[1] : undefined;
   return { pathname, siteId };
@@ -45,6 +48,8 @@ const ICON_SIZE = 18;
 function NavSections() {
   const { pathname, siteId } = useNavContext();
   const { isPlatformOperator, isOrgOwner } = useOrganization();
+  const isDemo = useIsDemo();
+  const appHref = useAppHref();
   // The sidebar persists across client navigation, so a one-shot fetch goes stale as
   // alerts arrive or are read. Poll so the unread badge stays current.
   const [tick, setTick] = useState(0);
@@ -71,7 +76,7 @@ function NavSections() {
           <SideNavItem
             label="Sites"
             icon={<LayoutDashboard size={ICON_SIZE} />}
-            href="/dashboard"
+            href={appHref("/dashboard")}
             isSelected={pathname === "/dashboard"}
           />
         )}
@@ -91,6 +96,9 @@ function NavSections() {
             isSelected={pathname === "/admin"}
           />
         ) : null}
+        {/* The demo shows the dashboards only: alerts and the account page belong
+            to a real signed-in user. */}
+        {isDemo ? null : (
         <SideNavItem
           label="Alerts"
           icon={<Bell size={ICON_SIZE} />}
@@ -100,12 +108,15 @@ function NavSections() {
             unreadCount > 0 ? <Badge variant="warning" label={String(unreadCount)} /> : undefined
           }
         />
+        )}
+        {isDemo ? null : (
         <SideNavItem
           label="Account"
           icon={<UserCircle size={ICON_SIZE} />}
           href="/account"
           isSelected={pathname === "/account"}
         />
+        )}
       </SideNavSection>
 
       {siteId ? (
@@ -113,12 +124,12 @@ function NavSections() {
           <SideNavItem
             label="Live dashboard"
             icon={<Gauge size={ICON_SIZE} />}
-            href={`/sites/${siteId}`}
+            href={appHref(`/sites/${siteId}`)}
             isSelected={pathname === `/sites/${siteId}`}
           />
           {/* Invoices / bill checks / settings are the customer's workflow.
               Operators monitor read-only, so they get the dashboard only. */}
-          {isPlatformOperator ? null : (
+          {isPlatformOperator || isDemo ? null : (
             <>
               <SideNavItem
                 label="Invoices"
