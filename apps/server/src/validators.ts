@@ -539,6 +539,25 @@ export const adminDeleteMeterInput = z.object({
   meterId: z.string().uuid(),
 });
 
+// Gateway waiting room (apps/server/src/gateway.ts).
+export const adminAcceptGatewayInput = z.object({
+  gatewayId: z.string().uuid(),
+  siteId: z.string().uuid(),
+  // Link to a meter already on the site, OR leave empty to create one from the serial
+  // the Pi reported (meterSerial overrides that).
+  meterId: z.string().uuid().optional(),
+  meterSerial: z.string().trim().min(1).max(120).optional(),
+  meterModel: z.string().trim().min(1).max(60).optional(),
+});
+
+export const adminRevokeGatewayInput = z.object({
+  gatewayId: z.string().uuid(),
+});
+
+export const adminDeleteGatewayInput = z.object({
+  gatewayId: z.string().uuid(),
+});
+
 // Deleting an org is destructive + irreversible — require the caller to echo its exact
 // name as a fat-finger guard.
 export const adminDeleteOrganizationInput = z.object({

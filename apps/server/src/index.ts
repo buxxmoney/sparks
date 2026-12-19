@@ -8,6 +8,7 @@ import { RPCHandler } from "@orpc/server/fetch";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { auth } from "./auth";
+import { createGatewayRouter } from "./gateway";
 import { createDeviceRouter, createIngestionRouter } from "./ingestion";
 import { ForbiddenError, UnauthorizedError, requireSession } from "./middleware";
 import type { ORPCContext } from "./orpc";
@@ -93,6 +94,10 @@ app.all("/rpc/*", async (c) => {
 //   POST /ingest/readings   POST /ingest/health
 //   GET  /device/config/:deviceId   POST /device/commission
 app.route("/ingest", createIngestionRouter());
+// Gateway enrollment + signed uploads (gateway.ts): GET /device/status on every boot,
+// POST /device/register once, POST /device/readings once accepted. Mounted before the
+// legacy device router; their paths don't overlap.
+app.route("/device", createGatewayRouter());
 app.route("/device", createDeviceRouter());
 
 // Sealed-PDF download (docs/02 §4.2). Capability URL: the signed token minted by

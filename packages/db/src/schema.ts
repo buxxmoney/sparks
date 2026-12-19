@@ -378,6 +378,40 @@ export const meters = pgTable("meters", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * Gateway enrollment ("waiting room") — migration 0019. A Pi registers itself on its
+ * first boot with its hardware id + an Ed25519 public key (the private key never leaves
+ * the Pi), waits as `pending` until an operator accepts it onto a site, then uploads
+ * signed reading batches through the API. See apps/server/src/gateway.ts.
+ */
+export const gatewayStatus = pgEnum("gateway_status", ["pending", "active", "revoked"]);
+
+export const gateways = pgTable(
+  "gateways",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    hardwareId: text("hardware_id").notNull().unique(),
+    publicKey: text("public_key").notNull(),
+    status: gatewayStatus("status").notNull().default("pending"),
+    reportedMeterSerial: text("reported_meter_serial"),
+    reportedMeterModel: text("reported_meter_model"),
+    firmwareVersion: text("firmware_version"),
+    siteId: uuid("site_id").references(() => sites.id, { onDelete: "set null" }),
+    meterId: uuid("meter_id").references(() => meters.id, { onDelete: "set null" }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    acceptedByUserId: text("accepted_by_user_id"),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    lastIp: text("last_ip"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    statusIdx: index("gateways_status_idx").on(t.status),
+    meterIdx: index("gateways_meter_idx").on(t.meterId),
+  }),
+);
+
 /* ─────────────── Time-series: readings (PARTITIONED) ─────────────── */
 export const readings = pgTable(
   "readings",

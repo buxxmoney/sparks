@@ -35,6 +35,7 @@ import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { useRPC } from "@/lib/useRPC";
 import { client } from "@/lib/client";
+import { GatewayWaitingRoom } from "@/components/admin/GatewayWaitingRoom";
 
 const PRIMARY = "hsl(221 83% 53%)";
 
@@ -1344,6 +1345,9 @@ export default function AdminPage() {
           )}
         </Stack>
       </Card>
+
+      {/* Pis that registered themselves and are waiting to be accepted onto a site */}
+      <GatewayWaitingRoom />
 
       {/* Provisioning & setup — occasional actions, collapsed by default */}
       <Card padding={5}>
