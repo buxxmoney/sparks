@@ -1,4 +1,5 @@
 import * as A from "./admin";
+import * as G from "./gateway";
 import { proc, procNoInput } from "./orpc";
 import { sessionCreateOrganization, sessionListMemberships, sessionMe } from "./procedures";
 // The real oRPC router. Each entry wraps an existing `(ctx, input) => result`
@@ -26,6 +27,11 @@ export const appRouter = {
     ),
     deleteDevice: proc(V.adminDeleteDeviceInput, A.adminDeleteDevice),
     deleteMeter: proc(V.adminDeleteMeterInput, A.adminDeleteMeter),
+    // Gateway waiting room: Pis register themselves; an operator accepts them onto a site.
+    listGateways: procNoInput(G.adminListGateways),
+    acceptGateway: proc(V.adminAcceptGatewayInput, G.adminAcceptGateway),
+    revokeGateway: proc(V.adminRevokeGatewayInput, G.adminRevokeGateway),
+    deleteGateway: proc(V.adminDeleteGatewayInput, G.adminDeleteGateway),
     listReviewQueue: procNoInput(A.adminListReviewQueue),
     listReviewedBills: proc(V.adminListReviewedBillsInput, A.adminListReviewedBills),
     reviewReconciliation: proc(V.adminReviewReconciliationInput, A.adminReviewReconciliation),
